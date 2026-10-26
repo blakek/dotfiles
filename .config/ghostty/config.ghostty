@@ -7,9 +7,13 @@ cursor-style-blink = true
 theme = VS Code Dark 2026
 window-padding-x = 10
 
+# Behave more like macOS' Terminal
 keybind = cmd+\=new_split:right
 keybind = cmd+shift+left=previous_tab
 keybind = cmd+shift+right=next_tab
+
+# Quick Terminal
+keybind = global:ctrl+cmd+backquote=toggle_quick_terminal
 
 # fix bug where Ghostty hijacks macOS keybindings in certain scenarios (e.g. when search is open)
 keybind = cmd+v=paste_from_clipboard
