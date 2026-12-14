@@ -1,0 +1,89 @@
+#!/usr/bin/python3
+"""Check the effective Node version before bootstrapping a checkout with mise."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+# CVE-2026-111497: https://nodejs.org/en/blog/vulnerability/october-2026-security-releases
+# List supported release lines and the minimum patched version for each.
+MINIMUM_NODE = {22: (22, 23, 4), 24: (24, 22, 1), 26: (26, 12, 1)}
+LOCAL_CONFIG = Path("mise.local.toml")
+
+
+def node_problem(version):
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        return "expected an exact stable Node release"
+    release = tuple(map(int, version.split(".")))
+    minimum = MINIMUM_NODE.get(release[0])
+    if minimum is None:
+        allowed = ", ".join(map(str, MINIMUM_NODE))
+        return f"Node {release[0]} is outside the allowed release lines ({allowed})"
+    if release < minimum:
+        return "requires at least " + ".".join(map(str, minimum))
+    return None
+
+
+def check_node(expected=None):
+    result = subprocess.check_output(["mise", "ls", "--current", "--json", "node"], text=True)
+    versions = json.loads(result)
+    if not isinstance(versions, list):
+        raise ValueError("unexpected output from mise ls --current --json node")
+
+    problems = []
+    for entry in versions:
+        version = entry["version"]
+        problem = node_problem(version)
+        if problem:
+            source = entry.get("source") or {}
+            location = source.get("path") or source.get("type") or "mise config"
+            problems.append(f"Node {version} from {location}: {problem}")
+    if problems:
+        raise ValueError("\n".join(problems))
+    if expected and [entry["version"] for entry in versions] != [expected]:
+        raise ValueError(f"mise did not select Node {expected} from the local override")
+
+
+def write_local_node(version):
+    problem = node_problem(version)
+    if problem:
+        raise ValueError(f"Node {version}: {problem}")
+
+    # check-ignore also declines paths already tracked by Git.
+    if subprocess.run(["git", "check-ignore", "-q", "--", str(LOCAL_CONFIG)]).returncode:
+        raise ValueError(f"Git must ignore the untracked {LOCAL_CONFIG} before it can be created")
+
+    try:
+        with LOCAL_CONFIG.open("x") as config:
+            config.write(f'[tools]\nnode = "{version}"\n')
+    except FileExistsError:
+        raise ValueError(f"{LOCAL_CONFIG} already exists. Edit its Node entry directly.") from None
+
+    print(f"Created {LOCAL_CONFIG} with Node {version}.", file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="check without installing")
+    mode.add_argument("--local-node", metavar="VERSION", help="create an ignored mise.local.toml, then check and install")
+    args = parser.parse_args()
+
+    try:
+        if args.local_node:
+            write_local_node(args.local_node)
+        check_node(args.local_node)
+        if not args.check:
+            os.execvp("mise", ["mise", "install"])
+    except (OSError, ValueError, subprocess.CalledProcessError, KeyError, TypeError) as error:
+        print(f"mise-install-checked: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

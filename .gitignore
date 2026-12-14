@@ -21,6 +21,7 @@ node_modules/
 
 # Special overrides I don't want to commit
 hidden_*/
+mise.local.toml
 
 # My notes, experiments, tests, etc.
 /deleteme*
